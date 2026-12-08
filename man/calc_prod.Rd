@@ -2,8 +2,7 @@
 % Please edit documentation in R/calc_prod.R
 \name{calc_prod}
 \alias{calc_prod}
-\title{Calculate production rates for each benthic component measured on
-a carbonate budget transect}
+\title{Calculate production rates for each benthic component}
 \usage{
 calc_prod(
   substrate_class,
@@ -16,40 +15,22 @@ calc_prod(
 )
 }
 \arguments{
-\item{substrate_class}{Type of substrate observed ("CORAL", "CCA", "TURF", "MA", ...).}
+\item{substrate_class}{Substrate type ("CORAL", "CCA", "TURF", "MA", etc.).}
 
-\item{substrate_code}{Taxa code observed (e.g. "PLOB", "MCAP", "PMEA", "CCA", ...).}
+\item{substrate_code}{Substrate taxa code.}
 
-\item{morphology_code}{Taxa morphology observed (corals only; "BR", "MD", "EM", ...). Non-corals default to NA.}
+\item{morphology_code}{Growth form code for corals.}
 
-\item{substrate_cover_cm}{Measure surface distance of benthic component, in cm.}
+\item{substrate_cover_cm}{Planar length cover in cm.}
 
-\item{prod_dbase}{Production database to reference, either Indo-Pacific ReefBudget ("IPRB")
-or NCRMP-specific ("NCRMP"). Defaults to "NCRMP".}
+\item{location_code}{Regional location code (used when dbase_type == "Custom").}
 
-\item{region_code}{Survey region ("MHI", "MARIAN", ...).
-#'@param dbase_type Production database to use, either Indo-Pacific ReefBudget ("IPRB")
-or U.S. Pacific Islands NCRMP-specific database ("NCRMP"). The Indo-Pacific ReefBudget
-database is derived from "IP Calcification and bioerosion rates database v.1.3",
-downloaded from https://geography.exeter.ac.uk/reefbudget/indopacific/.}
+\item{dbase_type}{Database type ("IPRB", "NCRMP", or "Custom").}
+
+\item{prod_dbase}{Production reference dataframe.}
 }
 \description{
-Calculate production rates for each benthic component measured on
-a carbonate budget transect
-}
-\details{
-See included carbonate production databases \code{prod_dbase_iprb} and \code{prod_dbase_ncrmp}
-for acceptable \code{substrate_class}, \code{substrate_code}, and \code{morphology_code} values.
-}
-\examples{
-calc_prod(
-substrate_class = "CORAL",
-substrate_code = "PLOB",
-morphology_code = "MD",
-substrate_cover_cm = 10,
-dbase_type = "NCRMP",
-prod_dbase = "NCRMP")
-
+Calculate production rates for each benthic component
 }
 \author{
 Hannah Barkley

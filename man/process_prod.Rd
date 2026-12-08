@@ -18,25 +18,20 @@ process_prod(
 \arguments{
 \item{data}{Benthic field data set.}
 
-\item{dbase_type}{Production database to use, either Indo-Pacific ReefBudget ("IPRB"),
-the U.S. Pacific Islands NCRMP-specific database ("NCRMP"), or a customized location-specific database ("Custom"). The Indo-Pacific ReefBudget
-database is derived from "IP Calcification and bioerosion rates database v.1.3",
-downloaded from https://geography.exeter.ac.uk/reefbudget/indopacific/. Defaults to "NCRMP".}
+\item{dbase_type}{Production database to use ("IPRB", "NCRMP", or "Custom").}
+
+\item{macro_rates}{Rates for macroborers ("IPRB" or "NCRMP").}
+
+\item{micro_rates}{Rates for microborers ("IPRB" or "NCRMP").}
+
+\item{full_summary}{Return full list of summaries or only site-level summary.}
+
+\item{prod_dbase_custom}{Custom production database dataframe.}
 
 \item{qc_check}{Remove transects where rugosity < 1.}
-
-\item{method_name}{Transect design by which data were collected ("IPRB", "Chords", or "SfM").}
 }
 \description{
 Calculate carbonate production rates from benthic census data
-}
-\examples{
-benthic_data <- read.csv("ESD_CarbBudget_Benthic_OAHU_2021.csv",
-   na = "", check.names = FALSE)
-
-prod_iprb <- process_prod(
-   data = benthic_data,
-)
 }
 \author{
 Hannah Barkley

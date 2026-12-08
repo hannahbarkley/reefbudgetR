@@ -705,11 +705,11 @@ summarize_prod <- function(data,
   # Summarize production by SUBSTRATE_CODE at SITE level -------------------
   
   se <- function(x) {
-    sd(x, na.rm = TRUE) / sqrt(length(x))
+    sd(x, na.rm = TRUE) / sqrt(sum(!is.na(x)))
   }
   
   ci95 <- function(x) {
-    sd(x, na.rm = TRUE) / sqrt(length(x)) * 1.97
+    sd(x, na.rm = TRUE) / sqrt(sum(!is.na(x))) * 1.97
   }
   
   summary_site_substratecode <-
@@ -739,7 +739,7 @@ summarize_prod <- function(data,
         SD = ~sd(.x, na.rm = TRUE),
         SE = se,
         CI95 = ci95,
-        N = length
+        N = ~sum(!is.na(.x))
       )
     ))
   
@@ -769,7 +769,7 @@ summarize_prod <- function(data,
         SD = ~sd(.x, na.rm = TRUE),
         SE = se,
         CI95 = ci95,
-        N = length
+        N = ~sum(!is.na(.x))
       )
     ))
   
@@ -799,7 +799,7 @@ summarize_prod <- function(data,
         SD = ~sd(.x, na.rm = TRUE),
         SE = se,
         CI95 = ci95,
-        N = length
+        N = ~sum(!is.na(.x))
       )
     ))
   
@@ -836,7 +836,7 @@ summarize_prod <- function(data,
         SD = ~ sd(.x, na.rm = TRUE),
         SE = se,
         CI95 = ci95,
-        N = length
+        N = ~sum(!is.na(.x))
       )
     ))
   

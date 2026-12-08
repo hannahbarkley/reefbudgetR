@@ -1,27 +1,14 @@
-#' Run calc_prod function
+#' Run calc_prod function across benthic observation rows
 #'
-#'@author Hannah Barkley
+#' @author Hannah Barkley
 #'
-#'@param data Benthic data set to process
-#'@param dbase_type Production database to use, either Indo-Pacific ReefBudget ("IPRB"), the
-#'U.S. Pacific Islands NCRMP-specific database ("NCRMP"), or upload a customized database with location-specific rates ("Custom").
-#'The Indo-Pacific ReefBudget database is derived from "IP Calcification and bioerosion rates database v.1.3",
-#'downloaded from https://geography.exeter.ac.uk/reefbudget/indopacific/.
+#' @param data Benthic dataset to process.
+#' @param dbase_type Production database type ("IPRB", "NCRMP", or "Custom").
+#' @param prod_dbase_custom Optional custom database dataframe.
 #'
-#'@import dplyr
-#'@importFrom sjmisc seq_row
-#'
-#'@export run_calc_prod
-#'
-#' @examples
-#' benthic_data <- read.csv("ESD_CarbBudget_Benthic_OAHU_2021.csv",
-#'     na = "", check.names = FALSE)
-#'
-#' calc_prod_output <- run_calc_prod(
-#'     data = benthic_data,
-#'     dbase_type = "NCRMP"
-#'     )
-
+#' @import dplyr
+#' @import stringr
+#' @export run_calc_prod
 
 run_calc_prod <- function(data, dbase_type, prod_dbase_custom = NULL, ...) {
   if (dbase_type == "IPRB") {
@@ -35,9 +22,51 @@ run_calc_prod <- function(data, dbase_type, prod_dbase_custom = NULL, ...) {
   
   if (dbase_type == "Custom") {
     prod_dbase <- prod_dbase_custom
+    
+    # Standard 19 NCRMP Coral Group Master Definitions
+    ncrmp_group_defs <- data.frame(
+      CORAL_GROUP      = c("ACBR", "ACTA", "ASMA", "BR", "ENC", "FOL", "FREE", "GOMA", "MASS", "MOBR", "MOEN", "MOFO", "PAEN", "PAMA", "POBR", "POCS", "POEN", "POLC", "POMA"),
+      CORAL_GROUP_NAME = c("Branching Acropora", "Table Acropora", "Massive Astreopora", "Other branching corals", "Other encrusting corals", "Foliose corals", "Free-living corals", "Massive Goniastrea", "Other massive corals", "Other branching Montipora", "Encrusting Montipora", "Foliose Montipora", "Encrusting Pavona", "Massive Pavona", "Branching Porites", "Branching Pocillopora", "Encrusting Porites", "Laminar columnar Porites", "Massive Porites"),
+      SUBSTRATE_NAME   = c("Acropora sp", "Acropora cytherea", "Astreopora sp", "Other branching coral", "Other encrusting coral", "Other foliose coral", "Free-living coral", "Goniastrea sp", "Other massive coral", "Montipora sp (branching)", "Montipora sp", "Montipora sp (foliose)", "Pavona sp", "Pavona sp", "Porites compressa", "Pocillopora sp", "Porites sp", "Porites rus", "Porites sp"),
+      SUBSTRATE_CODE   = c("ACSP", "ACYT", "ASMA", "BR", "ENC", "FOL", "FREE", "GOMA", "MASS", "MOBR", "MOEN", "MOFO", "PAEN", "PAMA", "POBR", "POCS", "POEN", "POLC", "POMA"),
+      MORPHOLOGY       = c("Branching - Slow Growth", "Table", "Massive", "Branching", "Encrusting Mounding", "Foliose", "Free-living", "Massive", "Massive", "Branching", "Encrusting Mounding", "Foliose", "Encrusting Mounding", "Massive", "Branching - Fast Growth", "Branching - Slow Growth", "Encrusting Mounding", "Laminar columnar", "Massive"),
+      MORPHOLOGYCODE   = c("BRSL", "TB", "MD", "BR", "EM", "FO", "FREE", "MD", "MD", "BR", "EM", "FO", "EM", "MD", "BRFA", "BRSL", "EM", "LC", "MD"),
+      TAXA_LEVEL       = c("GENUS", "SPECIES", "GENUS", "GENUS", "GENUS", "GENUS", "GENUS", "GENUS", "GENUS", "GENUS", "GENUS", "GENUS", "GENUS", "GENUS", "SPECIES", "GENUS", "GENUS", "SPECIES", "GENUS"),
+      SUBSTRATE_CLASS  = "CORAL",
+      EXTENSION_CM_YR  = 0.0,
+      EXTENSION_CM_YR_CI = 0.0,
+      DENSITY_G_CM3    = 1.0,
+      DENSITY_G_CM3_CI = 0.0,
+      CONVERSION_FACTOR = 0.0,
+      stringsAsFactors = FALSE
+    )
+    
+    # Extract unique location codes from database and benthic observations
+    locs <- unique(stats::na.omit(c(prod_dbase$LOCATIONCODE, data$LOCATIONCODE)))
+    if (length(locs) == 0) locs <- "DEFAULT"
+    
+    existing_groups <- unique(prod_dbase$CORAL_GROUP[prod_dbase$SUBSTRATE_CLASS == "CORAL"])
+    missing_groups  <- setdiff(ncrmp_group_defs$CORAL_GROUP, existing_groups)
+    
+    # Auto-inject missing NCRMP groups into prod_dbase for all locations
+    if (length(missing_groups) > 0) {
+      missing_defs <- ncrmp_group_defs[ncrmp_group_defs$CORAL_GROUP %in% missing_groups, ]
+      
+      new_db_rows <- do.call(rbind, lapply(locs, function(loc) {
+        df_loc <- missing_defs
+        df_loc$LOCATIONCODE <- loc
+        df_loc$LATITUDE     <- if ("LATITUDE" %in% names(prod_dbase)) {
+          lat_val <- prod_dbase$LATITUDE[prod_dbase$LOCATIONCODE == loc]
+          if (length(lat_val) > 0) lat_val[1] else NA_real_
+        } else NA_real_
+        return(df_loc)
+      }))
+      
+      prod_dbase <- bind_rows(prod_dbase, new_db_rows)
+    }
   }
   
-  # Create a transect summary
+  # Create transect-level summary
   transect_summary <- data %>%
     group_by(
       CRUISE_ID,
@@ -65,7 +94,7 @@ run_calc_prod <- function(data, dbase_type, prod_dbase_custom = NULL, ...) {
       OCC_SITEID_TRANSECT = str_c(OCC_SITEID, CB_TRANSECTID, sep = "-")
     )
   
-  # Add any missing metadata to benthic obs using prod_dbase
+  # Add missing metadata to benthic observations using prod_dbase
   data <- data %>%
     left_join(
       prod_dbase %>%
@@ -104,40 +133,48 @@ run_calc_prod <- function(data, dbase_type, prod_dbase_custom = NULL, ...) {
         CORAL_GROUP_NAME
     ) %>%
     mutate(across(c(TAXA_LEVEL, CORAL_GROUP, CORAL_GROUP_NAME), 
-                       ~ ifelse(.x == "" | is.na(.x), NA_character_, .x))) %>%
+                  ~ ifelse(.x == "" | is.na(.x), NA_character_, .x))) %>%
     select(-ends_with(".db")) %>%
     mutate(
       MORPHOLOGYCODE = case_when(
-        # Primary Overrides (PRUS/PMRC always LC)
         SUBSTRATE_CODE %in% c("PRUS", "PMRC") ~ "LC",
-        
-        # If it's a SPECIES, ignore existing data and take from DB
         TAXA_LEVEL == "SPECIES" ~ prod_dbase$MORPHOLOGYCODE[match(SUBSTRATE_CODE, prod_dbase$SUBSTRATE_CODE)],
-        
-        # For GENUS or other levels, keep existing if present
         !is.na(MORPHOLOGYCODE) ~ MORPHOLOGYCODE,
-        
-        # 4. Default
         TRUE ~ NA_character_
       )
     )
   
-  # Throw an error if GENUS is missing Morphology. This stops the script and names the offending substrate codes.
-  {
-    genus_errors <- data %>%
-      filter(is.na(MORPHOLOGYCODE),
-             TAXA_LEVEL == "GENUS",
-             SUBSTRATE_CLASS == "CORAL")
-    
-    if (nrow(genus_errors) > 0) {
-      stop(paste(
-        "Error: GENUS entries missing MORPHOLOGYCODE for codes:",
-        paste(unique(genus_errors$SUBSTRATE_CODE), collapse = ", ")
-      ))
-    }
-    }
+  # Initialize error log
+  error_log <- data.frame(
+    row_index = integer(),
+    transect_id = character(),
+    substrate_code = character(),
+    error_message = character(),
+    stringsAsFactors = FALSE
+  )
   
-  # Use the resolved MORPHOLOGYCODE to get CORAL_GROUP and CORAL_GROUP_NAME
+  # Log missing morphology entries for GENUS corals
+  genus_errors <- data %>%
+    filter(is.na(MORPHOLOGYCODE),
+           TAXA_LEVEL == "GENUS",
+           SUBSTRATE_CLASS == "CORAL")
+  
+  if (nrow(genus_errors) > 0) {
+    warning(paste("\n⚠️ Skipping", nrow(genus_errors), "GENUS entries missing MORPHOLOGYCODE. Logged to error_log.\n"))
+    
+    morph_errors <- genus_errors %>%
+      transmute(
+        row_index = NA_integer_,
+        transect_id = paste(OCC_SITEID, CB_TRANSECTID, sep = "-"),
+        substrate_code = SUBSTRATE_CODE,
+        error_message = "Critical Error - GENUS entry missing MORPHOLOGYCODE"
+      )
+    
+    error_log <- bind_rows(error_log, morph_errors)
+    data <- data %>% filter(!(is.na(MORPHOLOGYCODE) & TAXA_LEVEL == "GENUS" & SUBSTRATE_CLASS == "CORAL"))
+  }
+  
+  # Match resolved MORPHOLOGYCODE to get CORAL_GROUP and MORPHOLOGY
   data <- data %>%
     left_join(
       prod_dbase %>%
@@ -184,13 +221,6 @@ run_calc_prod <- function(data, dbase_type, prod_dbase_custom = NULL, ...) {
   data$COLONY_PROD_G_YR_L95 <- NA_real_
   data$COLONY_PROD_G_YR_U95 <- NA_real_
   
-  # Create an empty list to store details about rows that failed
-  error_log <- data.frame(
-    row_index = integer(),
-    substrate_code = character(),
-    error_message = character()
-  )
-  
   for (i in seq_len(nrow(data))) {
     
     loc_code <- if (dbase_type == "Custom") data$LOCATIONCODE[i] else NULL
@@ -206,21 +236,19 @@ run_calc_prod <- function(data, dbase_type, prod_dbase_custom = NULL, ...) {
         prod_dbase         = prod_dbase
       )
     }, error = function(e) {
-      # If an error occurs, log it and return NULL
       error_log <<- rbind(
         error_log,
         data.frame(
-          row_index           = i,
-          transect_id         = data$OCC_SITEID_TRANSECT[i], # New field added
-          substrate_code      = data$SUBSTRATE_CODE[i],
-          error_message       = as.character(e$message),
-          stringsAsFactors    = FALSE
+          row_index        = i,
+          transect_id      = data$OCC_SITEID_TRANSECT[i], 
+          substrate_code   = data$SUBSTRATE_CODE[i],
+          error_message    = as.character(e$message),
+          stringsAsFactors = FALSE
         )
       )
       return(NULL)
     })
     
-    # Only assign results if calc_prod succeeded (didn't return NULL)
     if (!is.null(calc_i)) {
       data$COLONY_PROD_G_YR[i]     <- calc_i$cp_i
       data$COLONY_PROD_G_YR_L95[i] <- calc_i$cp_l95_i
@@ -236,11 +264,9 @@ run_calc_prod <- function(data, dbase_type, prod_dbase_custom = NULL, ...) {
       by = "OCC_SITEID_TRANSECT"
     )
   
-  # Return the results and the error log
   return(list(
     data = data,
     transect_summary = transect_summary,
     error_log = error_log
   ))
 }
-

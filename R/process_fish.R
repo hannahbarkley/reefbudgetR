@@ -79,6 +79,7 @@ process_fish <- function(spc_data = NULL,
                      calc_fish_belt(
                        data = belt_data, 
                        rates_dbase = rates_dbase, 
+                       fixed_metadata = fixed_metadata,
                        full_summary = TRUE
                      )
                    }

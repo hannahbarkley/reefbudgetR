@@ -1,30 +1,21 @@
 #' Calculate carbonate production rates from benthic census data
 #'
-#'@author Hannah Barkley
+#' @author Hannah Barkley
 #'
-#'@param data Benthic field data set.
-#'@param dbase_type Production database to use, either Indo-Pacific ReefBudget ("IPRB"), 
-#'the U.S. Pacific Islands NCRMP-specific database ("NCRMP"), or a customized location-specific database ("Custom"). The Indo-Pacific ReefBudget
-#'database is derived from "IP Calcification and bioerosion rates database v.1.3",
-#'downloaded from https://geography.exeter.ac.uk/reefbudget/indopacific/. Defaults to "NCRMP".
-#'@param method_name Transect design by which data were collected ("IPRB", "Chords", or "SfM").
-#'@param qc_check Remove transects where rugosity < 1.
+#' @param data Benthic field data set.
+#' @param dbase_type Production database to use ("IPRB", "NCRMP", or "Custom").
+#' @param macro_rates Rates for macroborers ("IPRB" or "NCRMP").
+#' @param micro_rates Rates for microborers ("IPRB" or "NCRMP").
+#' @param full_summary Return full list of summaries or only site-level summary.
+#' @param prod_dbase_custom Custom production database dataframe.
+#' @param qc_check Remove transects where rugosity < 1.
 #'
-#'@import dplyr
-#'@import tools
-#'@import tidyr
-#'@import reshape2
+#' @import dplyr
+#' @import tools
+#' @import tidyr
+#' @import reshape2
 #'
-#'@export process_prod
-#'
-#'@examples
-#' benthic_data <- read.csv("ESD_CarbBudget_Benthic_OAHU_2021.csv",
-#'    na = "", check.names = FALSE)
-#'
-#' prod_iprb <- process_prod(
-#'    data = benthic_data,
-#' )
-
+#' @export process_prod
 
 process_prod <- function(data,
                          dbase_type = "NCRMP",
@@ -35,9 +26,16 @@ process_prod <- function(data,
                          qc_check = FALSE,
                          ...) {
   
-  options(dplyr.summarise.inform = FALSE, scipen = 999)
+  # Restore user options on exit
+  old_opts <- options(dplyr.summarise.inform = FALSE, scipen = 999)
+  on.exit(options(old_opts), add = TRUE)
   
-  # Calculate production rates for each data row
+  first_non_na <- function(x) {
+    valid <- x[!is.na(x)]
+    if (length(valid) == 0) x[1] else valid[1]
+  }
+  
+  # 1. Calculate production rates for each data row
   calc_prod_output <- tryCatch({
     run_calc_prod(data, dbase_type, prod_dbase_custom)
   }, error = function(e) {
@@ -45,39 +43,36 @@ process_prod <- function(data,
     return(NULL)
   })
   
-  # Check for Failures
   if (is.null(calc_prod_output)) {
     stop("Process halted: run_calc_prod could not execute.")
   }
   
-  # If row-level errors occurred in the database lookup, report them
   if (nrow(calc_prod_output$error_log) > 0) {
     warning(paste(nrow(calc_prod_output$error_log), "rows failed. See error_log in output."))
   }
   
-  data <- calc_prod_output$data
+  data             <- calc_prod_output$data
   transect_summary <- calc_prod_output$transect_summary
-  error_log <- calc_prod_output$error_log
+  error_log        <- calc_prod_output$error_log
   
-  # Quality Control (Rugosity Check)
-  if (qc_check == TRUE) {
-    # Flag transects where rugosity is physically impossible (< 1)
-    bad_transects <- transect_summary$OCC_SITEID_TRANSECT[transect_summary$TRANSECT_RUGOSITY < 1] 
+  # 2. Quality Control (Rugosity Check)
+  if (isTRUE(qc_check)) {
+    bad_idx <- which(!is.na(transect_summary$TRANSECT_RUGOSITY) & transect_summary$TRANSECT_RUGOSITY < 1)
+    bad_transects <- transect_summary$OCC_SITEID_TRANSECT[bad_idx]
     
     if (length(bad_transects) > 0) {
-      data <- data[!data$OCC_SITEID_TRANSECT %in% bad_transects, ]
+      data             <- data[!data$OCC_SITEID_TRANSECT %in% bad_transects, ]
       transect_summary <- transect_summary[!transect_summary$OCC_SITEID_TRANSECT %in% bad_transects, ]
     }
   }
   
-  # Summarize at different levels
-  
+  # 3. Summarize at different levels
   run_sum <- function(s_by, lvl) {
     summarize_prod(
       data, 
       transect_summary, 
       dbase_type,
-      prod_dbase_custom = prod_dbase_custom, # Pass the object through
+      prod_dbase_custom = prod_dbase_custom,
       summarize_by = s_by, 
       level = lvl, 
       macro_rates = macro_rates, 
@@ -97,9 +92,64 @@ process_prod <- function(data,
   prod_site_coral          <- run_sum("coral group", "site")
   prod_site                <- run_sum("overall", "site")
   
-  # 5. Output Packaging
-  if (full_summary == TRUE) {
-    # Keep only essential columns for the final observation table
+  # 4. Generate Site-Level Metadata from complete transect_summary
+  sites_metadata <- transect_summary %>%
+    group_by(OCC_SITEID) %>%
+    summarize(
+      across(
+        .cols = any_of(c("REGION", "REGIONCODE", "YEAR", "CRUISE_ID", 
+                         "LOCALDATE", "LOCATION", "LOCATIONCODE", 
+                         "LATITUDE", "LONGITUDE", "SITE_DEPTH_M", "SITEVISITID")), 
+        .fns = ~ first_non_na(.x)
+      ),
+      .groups = "drop"
+    )
+  
+  # 5. Helper Function: Repair Site Metadata & Prune Unobserved Groups
+  clean_and_filter_coral_summary <- function(coral_df, meta_df) {
+    if (is.null(coral_df) || nrow(coral_df) == 0) return(coral_df)
+    
+    meta_cols <- setdiff(names(meta_df), "OCC_SITEID")
+    meta_cols <- intersect(meta_cols, names(coral_df))
+    
+    # Step A: Repair metadata for sites with 0 corals (Base R loop avoids cur_column scoping issues)
+    repaired_df <- coral_df %>%
+      left_join(meta_df, by = "OCC_SITEID", suffix = c("", ".meta"))
+    
+    for (col in meta_cols) {
+      meta_col <- paste0(col, ".meta")
+      if (meta_col %in% names(repaired_df)) {
+        repaired_df[[col]] <- dplyr::coalesce(repaired_df[[col]], repaired_df[[meta_col]])
+        repaired_df[[meta_col]] <- NULL
+      }
+    }
+    
+    # Step B: Identify existing metric columns
+    cover_col <- intersect(c("SUBSTRATE_COVER_PCT_MEAN", "SUBSTRATE_COVER_PCT"), names(repaired_df))[1]
+    prod_col  <- intersect(c("SUBSTRATE_CARB_PROD_KG_M2_YR_MEAN", "SUBSTRATE_CARB_PROD_KG_M2_YR"), names(repaired_df))[1]
+    
+    if (!"CORAL_GROUP" %in% names(repaired_df)) return(repaired_df)
+    
+    # Step C: Find groups that have non-zero cover OR non-zero production
+    observed_groups <- repaired_df %>%
+      group_by(CORAL_GROUP) %>%
+      summarise(
+        total_cover = if (!is.na(cover_col)) sum(.data[[cover_col]], na.rm = TRUE) else 0,
+        total_prod  = if (!is.na(prod_col))  sum(.data[[prod_col]], na.rm = TRUE) else 0,
+        .groups     = "drop"
+      ) %>%
+      filter(total_cover > 0 | total_prod > 0) %>%
+      pull(CORAL_GROUP)
+    
+    # Step D: Filter out unobserved groups
+    repaired_df %>% filter(CORAL_GROUP %in% observed_groups)
+  }
+  
+  prod_site_coral     <- clean_and_filter_coral_summary(prod_site_coral, sites_metadata)
+  prod_transect_coral <- clean_and_filter_coral_summary(prod_transect_coral, sites_metadata)
+  
+  # 6. Output Packaging
+  if (isTRUE(full_summary)) {
     obs_cols <- c("REGION", "REGIONCODE", "YEAR", "CRUISE_ID", "LOCATION", "LOCATIONCODE", 
                   "OCC_SITEID", "SITEVISITID", "LATITUDE", "LONGITUDE", "SITE_DEPTH_M", 
                   "LOCALDATE", "CB_METHOD", "CB_TRANSECTID", "OCC_SITEID_TRANSECT", 
@@ -109,27 +159,19 @@ process_prod <- function(data,
     
     data <- data[, intersect(names(data), obs_cols)]
     
-    # Generate Site-Level Metadata
-    sites_metadata <- transect_summary %>%
-      group_by(OCC_SITEID) %>%
-      summarize(across(.cols = any_of(c("REGION", "REGIONCODE", "YEAR", "CRUISE_ID", 
-                                        "LOCALDATE", "LOCATION", "LOCATIONCODE", 
-                                        "LATITUDE", "LONGITUDE", "SITE_DEPTH_M", "SITEVISITID")), 
-                       .fns = ~first(.x)))
-    
     return(list(
-      summary_site = prod_site,
-      summary_site_substrateclass = prod_site_substrateclass,
-      summary_site_coral = prod_site_coral,
-      summary_site_substratecode = prod_site_substratecode,
-      summary_transect = prod_transect,
+      summary_site                    = prod_site,
+      summary_site_substrateclass     = prod_site_substrateclass,
+      summary_site_coral              = prod_site_coral,
+      summary_site_substratecode      = prod_site_substratecode,
+      summary_transect                = prod_transect,
       summary_transect_substrateclass = prod_transect_substrateclass,
-      summary_transect_coral = prod_transect_coral,
-      summary_transect_substratecode = prod_transect_substratecode,
-      data = data,
-      transect_summary = transect_summary,
-      sites_metadata = sites_metadata,
-      error_log = error_log # Crucial for auditing
+      summary_transect_coral          = prod_transect_coral,
+      summary_transect_substratecode  = prod_transect_substratecode,
+      data                            = data,
+      transect_summary                = transect_summary,
+      sites_metadata                  = sites_metadata,
+      error_log                       = error_log
     ))
   } else {
     return(prod_site)

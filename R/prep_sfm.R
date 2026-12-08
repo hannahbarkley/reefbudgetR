@@ -20,6 +20,10 @@ prep_sfm <- function(sfm_folder, sites_metadata) {
     data_comb$OCC_SITEID <- site_id
   }
   
+  data_comb <- data_comb %>%
+    mutate(OCC_SITEID = str_replace_all(OCC_SITEID, "_", "-"))
+  # --------------------------------------------------------------
+  
   if (is.null(data_comb$YEAR)) {
     matched_year <- sites_metadata$YEAR[match(data_comb$OCC_SITEID[1], sites_metadata$OCC_SITEID)]
     data_comb$YEAR <- as.character(matched_year)
